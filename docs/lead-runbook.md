@@ -176,3 +176,184 @@ Core narrative: "One conversation turns a messy citizen grievance into a trackab
 - 2–5 minute demo video: problem/solution 20s; routine voice-to-tool 70s; sensitive gate 40s; duplicate/SLA 50s; trace, dispute and impact 40s. Adjust to fit actual organizer range.
 - Check clean repo and README/architecture/API, actual deployed interface, public redacted Langfuse link opened signed-out, video access and official portal submission requirements. Confirm exact current rules before final submit. Keep a local demo with same real provider and seeded synthetic data as fallback; label any recorded fallback honestly.
 
+
+
+
+Implement task T08a for Nivaran OS.
+
+Owner: Sachin
+Branch: feat/t08a-orchestration
+
+Follow the canonical repository documentation.
+
+Read:
+
+- AGENTS.md
+- docs/Nivaran-Workflow.md
+- docs/implementation.md
+- docs/execution-playbook.md
+- docs/quality-gates.md
+- Relevant requirements.md sections
+- Relevant architecture.md sections
+
+Locate and execute the exact T08a implementation
+prompt from execution-playbook.md.
+
+Follow the additional T08a acceptance instructions
+in Nivaran-Workflow.md.
+
+Inspect the actual merged dependencies,
+existing contracts, modules and migrations.
+
+Respect existing architecture, task boundaries,
+security rules and non-functional requirements.
+
+Before creating a migration, inspect existing
+migration filenames and confirm the assigned
+migration ownership.
+
+Give a concise preflight and then proceed with
+actual implementation.
+
+Implement the assigned scope completely,
+including applicable tests, failure recovery,
+authorization, idempotency, persistence,
+audit events and trace instrumentation.
+
+Do not expand into T08b, T07 or T09a.
+
+Do not implement unrelated frontend changes.
+
+Run all applicable verification commands.
+
+Report exact evidence for each relevant
+functional and non-functional acceptance criterion.
+
+Distinguish mocked, local, database, CI and
+live-provider verification.
+
+Git is read-only for you.
+I will perform all Git operations.
+
+Do not commit, push, merge, create branches
+or modify docs/implementation.md.
+
+Return the mandatory completion report with:
+
+- Implementation summary
+- Changed files
+- Requirements addressed
+- Verification results
+- Remaining limitations
+- Recommended human Git commands
+- READY_FOR_REVIEW or BLOCKED decision
+
+Stop at the assigned task boundary.
+
+
+
+
+
+
+
+
+
+
+Independently review task T08a.
+
+Read AGENTS.md, docs/Nivaran-Workflow.md,
+docs/implementation.md, docs/quality-gates.md,
+docs/execution-playbook.md and relevant
+requirements and architecture sections.
+
+Inspect the complete implementation diff,
+including untracked files and migrations.
+
+Verify:
+
+- Assigned functional requirements
+- Applicable non-functional requirements
+- Authorization and privacy
+- Database correctness
+- Transaction boundaries
+- Failure handling
+- Idempotency
+- Scalability considerations
+- Test coverage
+- Regression risks
+- Compliance with existing contracts
+
+Run relevant verification tests independently.
+
+Identify defects with severity, exact file,
+reproduction and acceptance criteria.
+
+Do not edit implementation files.
+
+Do not perform Git modifications.
+
+Return:
+
+- GO or NO-GO for integration
+- Confirmed defects
+- Missing acceptance evidence
+- Recommended corrections
+- Exact proposed staging list
+- Suggested commit message
+
+Do not claim full verification without evidence.
+
+
+
+
+
+
+
+Finalize task T08a.
+
+The human contributor has merged the feature
+into integration.
+
+Read:
+
+AGENTS.md
+docs/Nivaran-Workflow.md
+docs/implementation.md
+docs/execution-playbook.md
+docs/quality-gates.md
+
+Follow the post-integration finalization protocol.
+
+Verify the actual integrated revision,
+implemented scope, merge evidence and applicable
+test results.
+
+Run applicable post-merge verification.
+
+I authorize updating docs/implementation.md
+for this task only.
+
+Preserve all historical ledger entries.
+
+Record:
+
+- Task ID
+- Owner
+- Actual integrated commit
+- Implementation summary
+- Functional acceptance evidence
+- Non-functional acceptance evidence
+- Test results
+- Skipped or blocked checks
+- Remaining limitations
+- Next eligible tasks
+- Dependency status
+
+Do not mark VERIFIED unless all mandatory
+verification requirements are satisfied.
+
+Provide the recommended next branch name,
+owner, requirements and exact human Git commands.
+
+Do not perform Git modifications.
+Do not start another task.

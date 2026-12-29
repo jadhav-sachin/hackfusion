@@ -1,8 +1,10 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Home, ListChecks, LogOut, PlusCircle } from 'lucide-react'
+import { ArrowLeft, FolderKanban, Home, Plus, User } from 'lucide-react'
+import { AccountPanel } from './components/AccountPanel'
 import { BrandMark } from './components/BrandMark'
 import { LocaleMenu } from './components/LocaleMenu'
+import { ProfileMenu } from './components/ProfileMenu'
 import { AuthProvider, defaultRouteForRole, useAuth } from './lib/auth'
 import { AppLink, usePathname } from './lib/router'
 import { PublicLanding } from './features/PublicLanding'
@@ -13,6 +15,7 @@ import {
 } from './features/AuthPages'
 import { CitizenCasesView } from './features/CitizenHome'
 import { CitizenIntakeView } from './features/CitizenIntake'
+import { CitizenTrackingView } from './features/CitizenTracking'
 
 function FallbackView({
   kind,
@@ -43,12 +46,29 @@ function FallbackView({
   )
 }
 
+function matchTrackingId(pathname: string): string | null {
+  const match = /^\/citizen\/grievances\/([^/]+)$/.exec(pathname)
+  if (!match?.[1]) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return null
+  }
+}
+
 function Shell() {
   const { t } = useTranslation()
-  const { session, ready, signOut } = useAuth()
+  const { session, userEmail, ready, signOut } = useAuth()
   const [path, navigate] = usePathname()
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [accountSection, setAccountSection] = useState<'profile' | 'help'>('profile')
 
-  const isCitizenRoute = path === '/citizen' || path === '/citizen/new' || path === '/citizen/grievances'
+  const trackingId = matchTrackingId(path)
+  const isCitizenRoute =
+    path === '/citizen' ||
+    path === '/citizen/new' ||
+    path === '/citizen/grievances' ||
+    trackingId !== null
   const isOfficerRoute = path === '/officer' || path.startsWith('/officer/')
   const isAdminRoute = path === '/admin' || path.startsWith('/admin/')
   const isProtected = isCitizenRoute || isOfficerRoute || isAdminRoute
@@ -64,10 +84,16 @@ function Shell() {
     }
   }, [ready, isProtected, session, navigate])
 
-  async function handleSignOut() {
+  const handleSignOut = useCallback(async () => {
+    setAccountOpen(false)
     await signOut()
     navigate('/sign-in', true)
-  }
+  }, [signOut, navigate])
+
+  const openAccount = useCallback((section: 'profile' | 'help') => {
+    setAccountSection(section)
+    setAccountOpen(true)
+  }, [])
 
   function renderMain() {
     if (isPublicLanding) return <PublicLanding navigate={navigate} />
@@ -84,6 +110,7 @@ function Shell() {
         if (path === '/citizen') return <CitizenCasesView mode="home" navigate={navigate} />
         if (path === '/citizen/grievances') return <CitizenCasesView mode="list" navigate={navigate} />
         if (path === '/citizen/new') return <CitizenIntakeView navigate={navigate} />
+        if (trackingId) return <CitizenTrackingView grievanceId={trackingId} navigate={navigate} />
       }
       if (isOfficerRoute) {
         if (role !== 'officer') return <FallbackView kind="forbidden" navigate={navigate} />
@@ -99,9 +126,12 @@ function Shell() {
   }
 
   const showCitizenNav = Boolean(session?.profile.role === 'citizen' && isCitizenRoute)
+  const isCasesActive = path === '/citizen/grievances' || trackingId !== null
+  const showFooter = !isAuthRoute && !showCitizenNav
+  const shellClass = isAuthRoute ? 'auth-shell' : showCitizenNav ? 'citizen-shell has-bottom-nav' : undefined
 
   return (
-    <div className={showCitizenNav ? 'has-bottom-nav' : undefined}>
+    <div className={shellClass}>
       <header className="site-header">
         <div className="wrap header-inner">
           <AppLink to={session ? defaultRouteForRole(session.profile.role) : '/'} navigate={navigate} className="brand">
@@ -110,9 +140,14 @@ function Shell() {
 
           {showCitizenNav && (
             <nav className="desktop-nav" aria-label={t('navMain')}>
-              <AppLink to="/citizen" navigate={navigate} current={path === '/citizen'}>{t('navHome')}</AppLink>
-              <AppLink to="/citizen/new" navigate={navigate} current={path === '/citizen/new'}>{t('navNew')}</AppLink>
-              <AppLink to="/citizen/grievances" navigate={navigate} current={path === '/citizen/grievances'}>{t('navTrack')}</AppLink>
+              <AppLink to="/citizen" navigate={navigate} current={path === '/citizen'}>
+                <Home size={16} aria-hidden />
+                <span>{t('navHome')}</span>
+              </AppLink>
+              <AppLink to="/citizen/grievances" navigate={navigate} current={isCasesActive}>
+                <FolderKanban size={16} aria-hidden />
+                <span>{t('navMyGrievances')}</span>
+              </AppLink>
             </nav>
           )}
 
@@ -123,17 +158,26 @@ function Shell() {
                 <a href="#faq">{t('navFaq')}</a>
               </div>
             )}
+            {isAuthRoute && (
+              <AppLink to="/" navigate={navigate} className="auth-header-back" ariaLabel={t('backHome')}>
+                <ArrowLeft size={16} aria-hidden />
+                <span className="auth-header-back-label">{t('backHome')}</span>
+              </AppLink>
+            )}
+            {showCitizenNav && (
+              <AppLink to="/citizen/new" navigate={navigate} className="btn-link header-new-btn" current={path === '/citizen/new'}>
+                <Plus size={16} aria-hidden />
+                <span>{t('navNewGrievance')}</span>
+              </AppLink>
+            )}
             <LocaleMenu />
             {session ? (
-              <button
-                type="button"
-                className="secondary-btn signout-btn"
-                aria-label={t('signOut')}
-                onClick={() => void handleSignOut()}
-              >
-                <LogOut size={16} aria-hidden />
-                <span className="signout-label">{t('signOut')}</span>
-              </button>
+              <ProfileMenu
+                email={userEmail}
+                onOpenAccount={openAccount}
+                onNavigate={navigate}
+                onSignOut={() => void handleSignOut()}
+              />
             ) : (
               isPublicLanding && (
                 <AppLink to="/sign-in" navigate={navigate} className="btn-link">
@@ -147,7 +191,7 @@ function Shell() {
 
       <main className="wrap">{renderMain()}</main>
 
-      {!isAuthRoute && (
+      {showFooter && (
         <footer className="wrap site-footer">
           <span>{t('footerCopy')}</span>
         </footer>
@@ -159,15 +203,35 @@ function Shell() {
             <Home size={18} aria-hidden />
             <span>{t('navHome')}</span>
           </AppLink>
+          <AppLink to="/citizen/grievances" navigate={navigate} current={isCasesActive}>
+            <FolderKanban size={18} aria-hidden />
+            <span>{t('navMyCasesShort')}</span>
+          </AppLink>
           <AppLink to="/citizen/new" navigate={navigate} current={path === '/citizen/new'}>
-            <PlusCircle size={18} aria-hidden />
-            <span>{t('navNew')}</span>
+            <Plus size={18} aria-hidden />
+            <span>{t('navReportShort')}</span>
           </AppLink>
-          <AppLink to="/citizen/grievances" navigate={navigate} current={path === '/citizen/grievances'}>
-            <ListChecks size={18} aria-hidden />
-            <span>{t('navTrack')}</span>
-          </AppLink>
+          <button
+            type="button"
+            className="bottom-nav-btn"
+            aria-label={t('navProfile')}
+            onClick={() => openAccount('profile')}
+          >
+            <User size={18} aria-hidden />
+            <span>{t('navProfile')}</span>
+          </button>
         </nav>
+      )}
+
+      {session && (
+        <AccountPanel
+          open={accountOpen}
+          section={accountSection}
+          email={userEmail}
+          onClose={() => setAccountOpen(false)}
+          onNavigate={navigate}
+          onSignOut={() => void handleSignOut()}
+        />
       )}
     </div>
   )

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { AlertCircle, AlertTriangle, Info } from 'lucide-react'
 
 export function StatePanel({
   tone,
@@ -13,11 +14,22 @@ export function StatePanel({
   referenceLabel?: string | undefined
   action?: ReactNode
 }) {
+  const Icon = tone === 'error' ? AlertCircle : tone === 'warn' ? AlertTriangle : Info
   return (
     <div role={tone === 'error' ? 'alert' : 'status'} className={`state-panel ${tone}`}>
-      <p>{message}</p>
-      {requestId && referenceLabel && <small className="ref-text">{referenceLabel} · {requestId}</small>}
-      {action}
+      <div className="state-panel-body">
+        <Icon size={16} className="state-panel-icon" aria-hidden />
+        <div className="state-panel-copy">
+          <p>{message}</p>
+          {requestId && referenceLabel && (
+            <details className="ref-details">
+              <summary>{referenceLabel}</summary>
+              <code className="ref-code">{requestId}</code>
+            </details>
+          )}
+        </div>
+      </div>
+      {action && <div className="state-panel-action">{action}</div>}
     </div>
   )
 }

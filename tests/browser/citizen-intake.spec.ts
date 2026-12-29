@@ -217,24 +217,26 @@ test('citizen sign-up, sign-in, text intake, stale conflict, confirm receipt, ro
   await expect(page).toHaveURL(/\/citizen$/)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(dictionaries.en.citizenHomeTitle)
 
-  // Navigate to new grievance intake
-  await page.getByRole('link', { name: dictionaries.en.newGrievanceCta }).first().click()
+  // Navigate to new grievance intake (global + New Grievance button in header)
+  await page.getByRole('link', { name: dictionaries.en.navNewGrievance }).click()
   await expect(page).toHaveURL(/\/citizen\/new$/)
-  await page.getByRole('button', { name: dictionaries.en.startIntake }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(dictionaries.en.intakeStartHeading)
+  await expect(page.locator('#draft-location')).toHaveCount(0)
 
-  // Send text message -> missing details highlighted
+  // Send text message -> auto-creates conversation, shows progressive read-only summary (no draft version shown)
   await page.getByLabel(dictionaries.en.messageLabel).fill('Water pipe leaking near the park')
   await page.getByRole('button', { name: dictionaries.en.sendMessage }).click()
   await expect(page.getByText('Please confirm the broad locality and urgency.')).toBeVisible()
-  await expect(page.getByText(`${dictionaries.en.draftVersionLabel} · 2`)).toBeVisible()
+  await expect(page.getByRole('heading', { name: dictionaries.en.reviewGrievanceHeading })).toBeVisible()
+  await expect(page.getByText(dictionaries.en.draftVersionLabel)).toHaveCount(0)
 
   // Edit draft -> Confirm disabled while dirty until saved (version 3)
+  await page.getByRole('button', { name: dictionaries.en.editDetails }).first().click()
   await page.getByLabel(dictionaries.en.fieldLocation).fill('Shivaji Nagar')
   await page.getByLabel(dictionaries.en.fieldUrgency).selectOption('HIGH')
   await expect(page.getByRole('button', { name: dictionaries.en.confirmSubmit })).toBeDisabled()
   await expect(page.getByText(dictionaries.en.saveDraftFirst)).toBeVisible()
   await page.getByRole('button', { name: dictionaries.en.saveDraft }).click()
-  await expect(page.getByText(`${dictionaries.en.draftVersionLabel} · 3`)).toBeVisible()
   expect(currentDraftVersion).toBe(3)
   await expect(page.getByRole('button', { name: dictionaries.en.confirmSubmit })).toBeEnabled()
 
@@ -252,8 +254,9 @@ test('citizen sign-up, sign-in, text intake, stale conflict, confirm receipt, ro
   await page.goto('/officer')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(dictionaries.en.forbiddenTitle)
 
-  // Sign out clears session
-  await page.getByRole('button', { name: dictionaries.en.signOut }).click()
+  // Sign out via ProfileMenu clears session
+  await page.getByRole('button', { name: dictionaries.en.profileMenuLabel }).click()
+  await page.getByRole('menuitem', { name: dictionaries.en.signOut }).click()
   await expect(page).toHaveURL(/\/sign-in$/)
 })
 
@@ -281,7 +284,7 @@ test('citizen intake is localized in en, hi, mr and passes axe accessibility at 
     for (const locale of language.options) {
       await page.getByLabel(dictionaries[locale === 'en' ? 'en' : locale].language).or(page.locator('.picker select')).selectOption(locale)
       await expect(page.locator('html')).toHaveAttribute('lang', locale)
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText(dictionaries[locale].newTitle)
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(dictionaries[locale].intakeStartHeading)
       await expect(page.locator('body')).not.toContainText(/undefined|NaN|TODO|\[object Object\]|\uFFFD/)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       const axe = await new AxeBuilder({ page }).analyze()
@@ -359,7 +362,6 @@ test('voice input edits transcript before send, never auto-submits, and preserve
   })
 
   await page.goto('/citizen/new')
-  await page.getByRole('button', { name: dictionaries.en.startIntake }).click()
   const textarea = page.getByLabel(dictionaries.en.messageLabel)
   await textarea.fill('Existing note')
 
@@ -658,7 +660,7 @@ test('S03–S05: citizen dashboard, empty state, pagination, department labels, 
   for (const [width, locale] of [[1440, 'en'], [360, 'en'], [1440, 'hi'], [360, 'mr'], [320, 'mr']] as const) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/citizen')
-    await page.getByRole('combobox').selectOption(locale)
+    await page.getByRole('combobox').first().selectOption(locale)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(dictionaries[locale].citizenHomeTitle)
     await expect(page.getByRole('heading', { name: dictionaries[locale].pendingActionHeading })).toBeVisible()
     await expect(page.getByText('Electrical Department')).toBeVisible()
@@ -698,22 +700,23 @@ test('S03–S05: citizen dashboard, empty state, pagination, department labels, 
   expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([])
   await page.screenshot({ path: info.outputPath('citizen-s05-mr-360.png'), fullPage: true })
 
-  // S04 Active intake with dirty draft & stepper
+  // S04 Active conversational intake with progressive summary & edit toggle
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/citizen/new?input=text')
   await page.getByRole('combobox').first().selectOption('en')
-  await page.getByRole('button', { name: dictionaries.en.startIntake }).click()
   await expect(page.getByLabel(dictionaries.en.messageLabel)).toBeFocused()
+  await expect(page.locator('#draft-location')).toHaveCount(0)
   await page.getByLabel(dictionaries.en.messageLabel).fill('Streetlight out near school gate')
   await page.getByRole('button', { name: dictionaries.en.sendMessage }).click()
   await expect(page.getByText('Please share the broad locality.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: dictionaries.en.reviewGrievanceHeading })).toBeVisible()
   expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([])
   await page.screenshot({ path: info.outputPath('citizen-s04-en-1440.png'), fullPage: true })
 
   await page.setViewportSize({ width: 360, height: 900 })
+  await page.getByRole('button', { name: dictionaries.en.editDetails }).first().click()
   await page.getByLabel(dictionaries.en.fieldLocation).fill('Station Road')
   await expect(page.getByRole('button', { name: dictionaries.en.confirmSubmit })).toBeDisabled()
-  await expect(page.getByRole('button', { name: dictionaries.en.reviewDraftJump })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('citizen-s04-dirty-en-360.png'), fullPage: true })
 
@@ -831,20 +834,20 @@ test('C1 regressions: S05 abort/stale/URL filter sync, long-page sticky nav scro
   expect(bottomNavBox).not.toBeNull()
   expect(Math.round((bottomNavBox?.y ?? 0) + (bottomNavBox?.height ?? 0))).toBeLessThanOrEqual(741)
 
-  // Start Load more (delayed), then immediately change status filter -> URL syncs, loadMore button never stuck
+  // Start Load more (delayed), then immediately change status filter via status tab -> URL syncs, loadMore button never stuck
   await page.getByRole('button', { name: dictionaries.en.loadMoreCases }).click()
   await expect(page.getByRole('button', { name: dictionaries.en.loadingMoreCases })).toBeVisible()
-  await page.locator('#case-status').selectOption('RESOLVED')
+  await page.getByRole('tab', { name: dictionaries.en.status_RESOLVED }).click()
   await expect(page).toHaveURL(/\/citizen\/grievances\?status=RESOLVED$/)
   releaseCursor()
   delayCursor = false
   await expect(page.getByText('GRV-LONG-01')).toBeVisible()
   await expect(page.getByText('GRV-LONG-02')).toHaveCount(0)
 
-  // Clicking Track link resets ?status= filter even on same pathname
-  await page.locator('.bottom-nav').getByRole('link', { name: dictionaries.en.navTrack }).click()
+  // Clicking My cases link resets ?status= filter even on same pathname
+  await page.locator('.bottom-nav').getByRole('link', { name: dictionaries.en.navMyCasesShort }).click()
   await expect(page).toHaveURL(/\/citizen\/grievances$/)
-  await expect(page.locator('#case-status')).toHaveValue('')
+  await expect(page.getByRole('tab', { name: dictionaries.en.allStatuses })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByText('GRV-LONG-02')).toBeVisible()
   await expect(page.getByRole('button', { name: dictionaries.en.loadMoreCases })).toBeEnabled()
 
@@ -951,7 +954,6 @@ test('C1 regressions: S05 abort/stale/URL filter sync, long-page sticky nav scro
     ;(window as unknown as Record<string, unknown>).SpeechRecognition = FakeSR
   })
   await page.goto('/citizen/new?input=voice')
-  await page.getByRole('button', { name: dictionaries.en.startIntake }).click()
   await expect(page.getByRole('button', { name: dictionaries.en.voiceStart })).toBeFocused()
   expect(await page.evaluate(() => (window as unknown as { __micStarted: () => boolean }).__micStarted())).toBe(false)
 
@@ -972,8 +974,297 @@ test('C1 regressions: S05 abort/stale/URL filter sync, long-page sticky nav scro
 
   // Second confirm -> network timeout preserves idempotencyKey; third confirm succeeds with same key
   await page.getByRole('button', { name: dictionaries.en.confirmSubmit }).click()
-  await expect(page.getByRole('alert')).toContainText(dictionaries.en.unavailable)
+  await expect(page.getByRole('alert')).toContainText(dictionaries.en.errNetwork)
   await page.getByRole('button', { name: dictionaries.en.confirmSubmit }).click()
   await expect(page.getByText('GRV-RETRY-1')).toBeVisible()
   expect(confirmKeys[1]).toBe(confirmKeys[2])
+})
+
+test('FIX04: auth fits desktop viewports without scrolling, renders compact errors with expandable ref, and passes mobile locales/axe', async ({ page }, info) => {
+  const desktopViewports = [
+    [1280, 720],
+    [1366, 768],
+    [1440, 900],
+    [1536, 864],
+    [1920, 1080],
+  ] as const
+
+  for (const route of ['/sign-in', '/sign-up', '/forgot-password', '/reset-password']) {
+    for (const [width, height] of desktopViewports) {
+      await page.setViewportSize({ width, height })
+      await page.goto(route)
+      await page.evaluate(() => document.fonts.ready)
+      const dims = await page.evaluate(() => ({
+        scrollHeight: document.documentElement.scrollHeight,
+        innerHeight: window.innerHeight,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }))
+      expect(dims.scrollHeight, `${route} ${width}x${height} scrollHeight`).toBeLessThanOrEqual(dims.innerHeight)
+      expect(dims.scrollWidth, `${route} ${width}x${height} scrollWidth`).toBeLessThanOrEqual(dims.innerWidth)
+      const headerBox = await page.locator('.site-header').boundingBox()
+      expect(headerBox).not.toBeNull()
+      expect(headerBox!.y).toBeGreaterThanOrEqual(0)
+      const submitBox = await page.locator('form button[type="submit"]').boundingBox()
+      expect(submitBox).not.toBeNull()
+      expect(submitBox!.y + submitBox!.height).toBeLessThanOrEqual(height)
+      if ((route === '/sign-in' || route === '/sign-up') && (width === 1280 || width === 1440)) {
+        await page.screenshot({ path: info.outputPath(`fix04-${route.slice(1)}-${width}x${height}.png`) })
+      }
+    }
+  }
+
+  // Error presentation: compact alert with expandable support reference + mapped messages
+  const reqId = randomUUID()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/sign-in')
+  await page.route(routes.signIn.path, async route => {
+    await route.fulfill({
+      status: 503,
+      json: errorEnvelope.parse({
+        error: { code: 'DEPENDENCY_UNAVAILABLE', message: 'Authentication service unavailable', requestId: reqId },
+      }),
+    })
+  }, { times: 1 })
+  await page.getByLabel(dictionaries.en.emailLabel).fill('citizen@example.org')
+  await page.getByLabel(dictionaries.en.passwordLabel, { exact: true }).fill('SafePassword123!')
+  await page.getByRole('button', { name: dictionaries.en.signIn }).click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText(dictionaries.en.errAuthUnavailable)
+  await expect(page.locator('.ref-code')).toBeHidden()
+  await alert.locator('summary').click()
+  await expect(page.locator('.ref-code')).toHaveText(reqId)
+  await page.screenshot({ path: info.outputPath('fix04-signin-error-1280x720.png') })
+
+  await page.route(routes.signIn.path, async route => {
+    await route.fulfill({
+      status: 403,
+      json: errorEnvelope.parse({
+        error: { code: 'FORBIDDEN', message: 'Email confirmation required', requestId: randomUUID() },
+      }),
+    })
+  }, { times: 1 })
+  await page.getByRole('button', { name: dictionaries.en.signIn }).click()
+  await expect(alert).toContainText(dictionaries.en.errEmailNotConfirmed)
+
+  await page.route(routes.signIn.path, async route => {
+    await route.fulfill({
+      status: 401,
+      json: errorEnvelope.parse({
+        error: { code: 'UNAUTHENTICATED', message: 'Invalid email or password', requestId: randomUUID() },
+      }),
+    })
+  }, { times: 1 })
+  await page.getByRole('button', { name: dictionaries.en.signIn }).click()
+  await expect(alert).toContainText(dictionaries.en.errInvalidCredentials)
+
+  // Mobile widths & locales (320, 360, 390, 768) + axe check
+  for (const [width, locale] of [[320, 'mr'], [360, 'hi'], [390, 'en'], [768, 'en']] as const) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/sign-up')
+    await page.getByRole('combobox').first().selectOption(locale)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([])
+    if (width === 390 || width === 768) {
+      await page.screenshot({ path: info.outputPath(`fix04-signup-${locale}-${width}.png`), fullPage: true })
+    }
+  }
+})
+
+test('FIX05: redesigned citizen header, ProfileMenu/AccountPanel, dashboard, 2-col My Grievances, read-only tracking, non-linear states, and receipt tracking', async ({ page }, info) => {
+  const token = 'test-citizen-token'
+  const session = {
+    profile: { userId: CITIZEN_ID, role: 'citizen' as const, departmentId: null },
+    expiresAt: futureExpiresAt(),
+  }
+  const caseAId = GRIEVANCE_ID
+  const caseBId = randomUUID()
+  const missingId = randomUUID()
+
+  await page.route(routes.signIn.path, async route => {
+    await route.fulfill({
+      status: 200,
+      json: routes.signIn.response.parse({ data: { session, accessToken: token, refreshToken: 'r1' } }),
+    })
+  })
+  await page.route(routes.authSession.path, async route => {
+    await route.fulfill({ status: 200, json: routes.authSession.response.parse({ data: session }) })
+  })
+  await page.route(routes.signOut.path, async route => {
+    await route.fulfill({ status: 204 })
+  })
+  await page.route(`${routes.departments.path}*`, async route => {
+    await route.fulfill({
+      status: 200,
+      json: routes.departments.response.parse({
+        data: [
+          { departmentId: 'DEPT-01', departmentName: 'Electrical Department' },
+          { departmentId: 'DEPT-02', departmentName: 'Water Supply Department' },
+        ],
+        meta: { nextCursor: null },
+      }),
+    })
+  })
+  await page.route(`${routes.categories.path}*`, async route => {
+    await route.fulfill({
+      status: 200,
+      json: routes.categories.response.parse({
+        data: [{
+          categoryId: 'CAT-01',
+          category: 'Streetlighting',
+          subcategory: 'Outage',
+          responsibleDepartmentId: 'DEPT-01',
+          defaultAssignee: 'Electrical Desk',
+          slaDays: 3,
+          defaultPriority: 'HIGH',
+          sensitive: false,
+          identityHiding: false,
+          autoResolutionAllowed: true,
+          policyNote: 'Routine',
+          policyVersion: 'a'.repeat(64),
+        }],
+        meta: { nextCursor: null },
+      }),
+    })
+  })
+  const cases = [
+    {
+      grievanceId: caseAId,
+      reference: 'GRV-2026-1001',
+      status: 'HUMAN_REVIEW' as const,
+      priority: 'HIGH' as const,
+      categoryId: 'CAT-01',
+      departmentId: 'DEPT-01',
+      summary: 'Streetlight outage outside school',
+      submittedAt: '2026-12-28T09:10:00.000Z',
+      dueAt: '2027-01-02T09:10:00.000Z',
+      version: 2,
+    },
+    {
+      grievanceId: caseBId,
+      reference: 'GRV-2026-1002',
+      status: 'ASSIGNED' as const,
+      priority: 'MEDIUM' as const,
+      categoryId: null,
+      departmentId: 'DEPT-02',
+      summary: 'Water supply pressure drop',
+      submittedAt: '2026-12-27T08:00:00.000Z',
+      dueAt: '2027-01-01T08:00:00.000Z',
+      version: 1,
+    },
+  ]
+  await page.route(`${routes.grievances.path}?*`, async route => {
+    const url = new URL(route.request().url())
+    const statusParam = url.searchParams.get('status')
+    const data = statusParam ? cases.filter(c => c.status === statusParam) : cases
+    await route.fulfill({ status: 200, json: routes.grievances.response.parse({ data, meta: { nextCursor: null } }) })
+  })
+  await page.route(`${routes.grievances.path}/${caseAId}`, async route => {
+    await route.fulfill({
+      status: 200,
+      json: routes.grievance.response.parse({
+        data: {
+          ...cases[0]!,
+          description: 'Three poles near the school gate have been dark for two evenings.',
+          location: 'Station Road, Nanded',
+          assignee: 'Electrical Desk',
+          resolutionVersion: null,
+          resolution: null,
+        },
+      }),
+    })
+  })
+  await page.route(`${routes.grievances.path}/${caseAId}/events*`, async route => {
+    await route.fulfill({
+      status: 200,
+      json: routes.timeline.response.parse({
+        data: [
+          { eventId: randomUUID(), grievanceId: caseAId, previous: 'SUBMITTED', status: 'HUMAN_REVIEW', at: '2026-12-28T09:15:00.000Z' },
+          { eventId: randomUUID(), grievanceId: caseAId, previous: null, status: 'SUBMITTED', at: '2026-12-28T09:10:00.000Z' },
+        ],
+        meta: { nextCursor: null },
+      }),
+    })
+  })
+  await page.route(`${routes.grievances.path}/${missingId}`, async route => {
+    await route.fulfill({
+      status: 404,
+      json: errorEnvelope.parse({ error: { code: 'NOT_FOUND', message: 'Not found', requestId: randomUUID() } }),
+    })
+  })
+  await page.route(`${routes.grievances.path}/${missingId}/events*`, async route => {
+    await route.fulfill({
+      status: 404,
+      json: errorEnvelope.parse({ error: { code: 'NOT_FOUND', message: 'Not found', requestId: randomUUID() } }),
+    })
+  })
+
+  // Sign in interactively -> ProfileMenu avatar derives initial from real email (no hardcoded name)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/sign-in')
+  await page.getByLabel(dictionaries.en.emailLabel).fill('qa.citizen@example.org')
+  await page.getByLabel(dictionaries.en.passwordLabel, { exact: true }).fill('SafePassword123!')
+  await page.getByRole('button', { name: dictionaries.en.signIn }).click()
+  await expect(page).toHaveURL(/\/citizen$/)
+
+  // Compact header: no standalone Sign out button, no repeated footer, no hardcoded "Sachin"
+  await expect(page.locator('header').getByRole('button', { name: dictionaries.en.signOut })).toHaveCount(0)
+  await expect(page.locator('footer.site-footer')).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText('Sachin')
+  await expect(page.locator('.profile-avatar-initial')).toHaveText('Q')
+  await expect(page.locator('.attention-card')).toContainText(dictionaries.en.reviewAttentionHeading)
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([])
+  await page.screenshot({ path: info.outputPath('fix05-dashboard-1280x720.png'), fullPage: true })
+
+  // ProfileMenu dropdown + Escape focus restoration + AccountPanel dialog
+  const avatarBtn = page.getByRole('button', { name: dictionaries.en.profileMenuLabel })
+  await avatarBtn.click()
+  await expect(page.getByRole('menu')).toContainText('qa***@example.org')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(avatarBtn).toBeFocused()
+  await avatarBtn.click()
+  await page.getByRole('menuitem', { name: dictionaries.en.menuProfile }).click()
+  await expect(page.getByRole('dialog')).toContainText(dictionaries.en.accountTitle)
+  await page.screenshot({ path: info.outputPath('fix05-account-1280x720.png') })
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // My Grievances: 2-col desktop grid, readable dates (28 Dec 2026), filter -> Track -> Back preserves filter
+  await page.locator('.desktop-nav').getByRole('link', { name: dictionaries.en.navMyGrievances }).click()
+  await expect(page).toHaveURL(/\/citizen\/grievances$/)
+  await expect(page.getByText('28 Dec 2026')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('fix05-grievances-1280x720.png'), fullPage: true })
+  await page.getByRole('tab', { name: dictionaries.en.status_HUMAN_REVIEW }).click()
+  await expect(page).toHaveURL(/\/citizen\/grievances\?status=HUMAN_REVIEW$/)
+  await page.getByRole('link', { name: dictionaries.en.trackGrievanceCta }).click()
+  await expect(page).toHaveURL(new RegExp(`/citizen/grievances/${caseAId}`))
+  await expect(page.locator('.tracking-branch-note')).toBeVisible()
+  await expect(page.locator('.timeline-list')).toContainText(dictionaries.en.status_HUMAN_REVIEW)
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([])
+  await page.screenshot({ path: info.outputPath('fix05-tracking-1280x720.png'), fullPage: true })
+
+  await page.locator('.original-report-summary').click()
+  await expect(page.getByText('Three poles near the school gate have been dark for two evenings.')).toBeVisible()
+
+  await page.getByRole('link', { name: dictionaries.en.backToGrievances }).click()
+  await expect(page).toHaveURL(/\/citizen\/grievances\?status=HUMAN_REVIEW$/)
+
+  // 404 safe missing record state
+  await page.goto(`/citizen/grievances/${missingId}`)
+  await expect(page.getByRole('alert')).toContainText(dictionaries.en.errNotFound)
+
+  // Conversational intake start screen at 1366x768 & 390px mobile
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.goto('/citizen/new')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(dictionaries.en.intakeStartHeading)
+  await expect(page.locator('#draft-description')).toHaveCount(0)
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([])
+  await page.screenshot({ path: info.outputPath('fix05-intake-start-1366x768.png'), fullPage: true })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/citizen')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([])
+  await page.screenshot({ path: info.outputPath('fix05-dashboard-390.png'), fullPage: true })
 })

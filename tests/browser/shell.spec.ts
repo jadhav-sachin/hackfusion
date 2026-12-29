@@ -89,6 +89,7 @@ test('pending, sanitized failure, retry, offline and reconnect', async ({ page, 
   await expect(recovery).toHaveCount(0)
   resume()
   await expect(recovery).toContainText(dictionaries.en.unavailable)
+  await recovery.locator('summary').click()
   await expect(page.getByText(requestId, { exact: false })).toBeVisible()
   await expect(page.locator('body')).not.toContainText('internal detail')
   await page.screenshot({ path: info.outputPath('unavailable.png') })

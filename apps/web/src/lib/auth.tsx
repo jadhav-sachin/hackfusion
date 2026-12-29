@@ -5,9 +5,10 @@ import { callApi } from './api'
 type AuthState = {
   session: Session | null
   accessToken: string | null
+  userEmail: string | null
   ready: boolean
   expiredNotice: boolean
-  setAuth: (session: Session, accessToken: string) => void
+  setAuth: (session: Session, accessToken: string, email?: string) => void
   clearAuth: (expired?: boolean) => void
   signOut: () => Promise<void>
 }
@@ -47,6 +48,7 @@ export function sanitizeReturnTo(
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
+  const [userEmail, setUserEmail] = useState<string | null>(null)
   const [accessToken, setAccessToken] = useState<string | null>(() => {
     try {
       return sessionStorage.getItem(TOKEN_STORAGE_KEY)
@@ -59,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearAuth = useCallback((expired = false) => {
     setSession(null)
+    setUserEmail(null)
     setAccessToken(null)
     setExpiredNotice(expired)
     try {
@@ -68,9 +71,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const setAuth = useCallback((nextSession: Session, nextToken: string) => {
+  const setAuth = useCallback((nextSession: Session, nextToken: string, email?: string) => {
     setSession(nextSession)
     setAccessToken(nextToken)
+    if (email !== undefined) setUserEmail(email.trim() || null)
     setExpiredNotice(false)
     setReady(true)
     try {
@@ -125,7 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [accessToken, clearAuth])
 
   return (
-    <AuthContext.Provider value={{ session, accessToken, ready, expiredNotice, setAuth, clearAuth, signOut }}>
+    <AuthContext.Provider value={{ session, accessToken, userEmail, ready, expiredNotice, setAuth, clearAuth, signOut }}>
       {children}
     </AuthContext.Provider>
   )

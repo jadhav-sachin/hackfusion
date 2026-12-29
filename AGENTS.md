@@ -1,5 +1,121 @@
 # Coding-agent instructions
 
+## Mandatory environment and configuration preflight
+
+Before implementing any assigned task, inspect:
+
+- .env.example
+- Environment validation code
+- Relevant README setup instructions
+- docs/architecture.md
+- docs/implementation.md
+- docs/quality-gates.md
+- Relevant provider feasibility reports
+
+Identify all external prerequisites required
+for the assigned feature.
+
+Classify each prerequisite as:
+
+READY
+MISSING
+MISCONFIGURED
+UNVERIFIED
+NOT REQUIRED FOR THIS TASK
+
+Check where applicable:
+
+- Environment variable presence
+- Database connectivity
+- Required migrations
+- Required tables and extensions
+- Dataset availability
+- Authentication provider configuration
+- API provider credentials
+- Provider model compatibility
+- API quotas and rate limits
+- Required account provisioning
+- Browser permissions
+- Background worker configuration
+- Observability configuration
+- Required external services
+
+Never print secrets, database connection strings,
+passwords, tokens or API key values.
+
+Report only variable names and readiness status.
+
+When human configuration is required, provide:
+
+1. Exact environment variable name.
+2. Purpose of the configuration.
+3. Where the value can be obtained.
+4. Which file or environment should contain it.
+5. Whether a server restart is required.
+6. How to verify successful configuration.
+7. Whether it blocks implementation or only
+   live verification.
+
+Clearly distinguish code implementation,
+mocked verification, database integration,
+live-provider verification and deployment.
+
+Do not silently assume that successful compilation
+means external integrations are operational.
+
+Continue independently achievable work when
+a prerequisite blocks only part of the task.
+
+Never modify remote services, apply remote
+database migrations, enable paid services,
+create external accounts or expose data
+without appropriate human authorization.
+
+All Git mutations remain human-controlled.
+
+## Git ownership — Human controlled
+
+All Git operations that modify repository state
+are controlled exclusively by the human contributor.
+
+Coding agents may inspect repository state using
+read-only Git commands, including status, diff,
+log, show, rev-parse and merge-base.
+
+Coding agents must not execute:
+
+- Git fetch or pull
+- Branch creation or switching
+- Git staging
+- Git commits
+- Git push
+- Git merge or rebase
+- Git reset, restore, stash or clean
+- Branch deletion
+- Worktree modifications
+- Pull request creation or merging
+- Deployment or release publication
+
+Agents may provide exact recommended commands
+for the human contributor to execute.
+
+Agents are responsible for:
+
+- Understanding assigned requirements
+- Inspecting dependencies
+- Implementing assigned functionality
+- Writing and running tests
+- Reviewing implementation
+- Updating authorized documentation
+- Reporting actual verification evidence
+- Recommending human Git operations
+
+Read docs/Nivaran-Workflow.md for the task
+execution, review and finalization workflow.
+
+Previous task-specific Git authorizations,
+including Batch C2, do not carry forward.
+
 This repository is the canonical project memory. Applies to every coding agent and human contributor. Do not depend on prior chat history or proprietary agent state.
 
 1. Read this file, docs/implementation.md, docs/quality-gates.md and relevant sections of docs/requirements.md, docs/architecture.md and docs/ui-ux.md. Inspect Git status and current code before editing. README owns setup.

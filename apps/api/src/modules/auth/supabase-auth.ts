@@ -7,11 +7,26 @@ import type { ProfileRepository } from './repository.js'
 
 export class AuthServiceError extends Error {
   constructor(
-    public readonly code: 'UNAUTHENTICATED' | 'FORBIDDEN' | 'VALIDATION' | 'DEPENDENCY_UNAVAILABLE',
+    public readonly code: 'UNAUTHENTICATED' | 'FORBIDDEN' | 'VALIDATION' | 'RATE_LIMITED' | 'DEPENDENCY_UNAVAILABLE',
     message: string,
   ) {
     super(message)
   }
+}
+
+function isRateLimitedError(error: { status?: number | undefined; code?: string | undefined } | null | undefined): boolean {
+  return error?.status === 429 ||
+    error?.code === 'over_request_rate_limit' ||
+    error?.code === 'over_email_send_rate_limit'
+}
+
+function isUnavailableError(error: { status?: number | undefined } | null | undefined): boolean {
+  return Boolean(error?.status && error.status >= 500)
+}
+
+function asProviderUnavailable(error: unknown): AuthServiceError {
+  if (error instanceof AuthServiceError) return error
+  return new AuthServiceError('DEPENDENCY_UNAVAILABLE', 'Authentication service unavailable')
 }
 
 export type SupabaseAuthGateway = {
@@ -39,15 +54,31 @@ export function createSupabaseAuthGateway(
   const baseUrl = supabaseUrl.replace(/\/$/, '')
   return {
     async signUp({ email, password, emailRedirectTo }) {
-      const { data, error } = await client().auth.signUp({
-        email,
-        password,
-        ...(emailRedirectTo ? { options: { emailRedirectTo } } : {}),
-      })
+      let result
+      try {
+        result = await client().auth.signUp({
+          email,
+          password,
+          ...(emailRedirectTo ? { options: { emailRedirectTo } } : {}),
+        })
+      } catch (error) {
+        throw asProviderUnavailable(error)
+      }
+      const { data, error } = result
       if (error) {
-        if (error.status && error.status >= 500) {
+        if (isRateLimitedError(error)) {
+          throw new AuthServiceError('RATE_LIMITED', 'Too many requests')
+        }
+        if (isUnavailableError(error)) {
           throw new AuthServiceError('DEPENDENCY_UNAVAILABLE', 'Authentication service unavailable')
         }
+        if (error.code === 'weak_password') {
+          throw new AuthServiceError('VALIDATION', 'Password does not meet requirements')
+        }
+        if (error.code === 'email_address_invalid') {
+          throw new AuthServiceError('VALIDATION', 'Invalid email address')
+        }
+        // Keep duplicate-account and other provider errors generic to avoid enumeration.
         throw new AuthServiceError('VALIDATION', 'Unable to complete sign-up')
       }
       return {
@@ -58,10 +89,22 @@ export function createSupabaseAuthGateway(
       }
     },
     async signInWithPassword({ email, password }) {
-      const { data, error } = await client().auth.signInWithPassword({ email, password })
+      let result
+      try {
+        result = await client().auth.signInWithPassword({ email, password })
+      } catch (error) {
+        throw asProviderUnavailable(error)
+      }
+      const { data, error } = result
       if (error || !data.session || !data.user) {
-        if (error?.status && error.status >= 500) {
+        if (isRateLimitedError(error)) {
+          throw new AuthServiceError('RATE_LIMITED', 'Too many requests')
+        }
+        if (isUnavailableError(error)) {
           throw new AuthServiceError('DEPENDENCY_UNAVAILABLE', 'Authentication service unavailable')
+        }
+        if (error?.code === 'email_not_confirmed') {
+          throw new AuthServiceError('FORBIDDEN', 'Email confirmation required')
         }
         throw new AuthServiceError('UNAUTHENTICATED', 'Invalid email or password')
       }
@@ -72,35 +115,72 @@ export function createSupabaseAuthGateway(
       }
     },
     async signOutLocal(accessToken: string) {
-      const response = await fetch(`${baseUrl}/auth/v1/logout?scope=local`, {
-        method: 'POST',
-        headers: {
-          apikey: supabaseAnonKey,
-          Authorization: `Bearer ${accessToken}`,
-        },
-        signal: AbortSignal.timeout(5000),
-      })
+      let response: Response
+      try {
+        response = await fetch(`${baseUrl}/auth/v1/logout?scope=local`, {
+          method: 'POST',
+          headers: {
+            apikey: supabaseAnonKey,
+            Authorization: `Bearer ${accessToken}`,
+          },
+          signal: AbortSignal.timeout(5000),
+        })
+      } catch (error) {
+        throw asProviderUnavailable(error)
+      }
       if (!response.ok && response.status !== 204 && response.status !== 401) {
+        if (response.status === 429) {
+          throw new AuthServiceError('RATE_LIMITED', 'Too many requests')
+        }
         throw new AuthServiceError('DEPENDENCY_UNAVAILABLE', 'Unable to complete sign-out')
       }
     },
     async completeRecovery(email, tokenHash, password) {
       const isolated = client()
-      const { data, error } = await isolated.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' })
+      let otpResult
+      try {
+        otpResult = await isolated.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' })
+      } catch (error) {
+        throw asProviderUnavailable(error)
+      }
+      const { data, error } = otpResult
       if (error || !data.session || data.user?.email?.toLowerCase() !== email) {
+        if (isRateLimitedError(error)) {
+          throw new AuthServiceError('RATE_LIMITED', 'Too many requests')
+        }
+        if (isUnavailableError(error)) {
+          throw new AuthServiceError('DEPENDENCY_UNAVAILABLE', 'Recovery service unavailable')
+        }
         throw new AuthServiceError('UNAUTHENTICATED', 'Invalid or expired recovery link')
       }
       try {
         const changed = await isolated.auth.updateUser({ password })
-        if (changed.error) throw new AuthServiceError('VALIDATION', 'Password update failed')
+        if (changed.error) {
+          if (changed.error.code === 'weak_password') {
+            throw new AuthServiceError('VALIDATION', 'Password does not meet requirements')
+          }
+          if (isUnavailableError(changed.error)) {
+            throw new AuthServiceError('DEPENDENCY_UNAVAILABLE', 'Recovery service unavailable')
+          }
+          throw new AuthServiceError('VALIDATION', 'Password update failed')
+        }
       } finally {
-        await isolated.auth.signOut({ scope: 'local' })
+        await isolated.auth.signOut({ scope: 'local' }).catch(() => {})
       }
     },
     async resetPasswordForEmail(email: string, redirectTo: string) {
-      const { error } = await client().auth.resetPasswordForEmail(email, { redirectTo })
+      let result
+      try {
+        result = await client().auth.resetPasswordForEmail(email, { redirectTo })
+      } catch (error) {
+        throw asProviderUnavailable(error)
+      }
+      const { error } = result
       if (error) {
-        if (error.status && error.status >= 500) {
+        if (isRateLimitedError(error)) {
+          throw new AuthServiceError('RATE_LIMITED', 'Too many requests')
+        }
+        if (isUnavailableError(error)) {
           throw new AuthServiceError('DEPENDENCY_UNAVAILABLE', 'Recovery service unavailable')
         }
         throw new AuthServiceError('VALIDATION', 'Unable to process recovery request')

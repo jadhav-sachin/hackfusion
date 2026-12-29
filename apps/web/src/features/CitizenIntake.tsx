@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, Check, CheckCircle2, Mic, Send, Square, X } from 'lucide-react'
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Copy,
+  Mic,
+  PenLine,
+  Send,
+  Square,
+  X,
+} from 'lucide-react'
 import { language, priority, routes, type RouteResponse } from '@nivaran/contracts'
 import { ActionButton } from '../components/ActionButton'
 import { Field } from '../components/Field'
@@ -55,29 +65,12 @@ function draftsEqual(a: Draft, b: Draft): boolean {
   )
 }
 
-function IntakeStepper({ step }: { step: 1 | 2 | 3 }) {
-  const { t } = useTranslation()
-  const items = [
-    { num: 1, label: t('stepDescribe') },
-    { num: 2, label: t('stepReview') },
-    { num: 3, label: t('stepSubmit') },
-  ] as const
-  return (
-    <ol className="intake-stepper" aria-label={t('newTitle')}>
-      {items.map(item => {
-        const isDone = item.num < step
-        const isActive = item.num === step
-        const cls = isDone ? 'intake-step done' : isActive ? 'intake-step active' : 'intake-step'
-        return (
-          <li key={item.num} className={cls} aria-current={isActive ? 'step' : undefined}>
-            <span className="step-num tabular">
-              {isDone ? <Check size={14} aria-hidden /> : item.num}
-            </span>
-            <span>{item.label}</span>
-          </li>
-        )
-      })}
-    </ol>
+function hasUsefulDraft(draft: Draft): boolean {
+  return Boolean(
+    draft.description?.trim() ||
+    draft.location?.trim() ||
+    draft.categoryId ||
+    draft.urgency,
   )
 }
 
@@ -95,7 +88,6 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
   })())
   const shouldRestoreFromUrlRef = useRef(Boolean(conversationId))
 
-  const [starting, setStarting] = useState(false)
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [messageText, setMessageText] = useState('')
   const [messageSource, setMessageSource] = useState<'text' | 'transcript'>('text')
@@ -109,43 +101,50 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
 
   const voiceBtnRef = useRef<HTMLButtonElement | null>(null)
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null)
-  const draftPanelRef = useRef<HTMLElement | null>(null)
+  const summaryRef = useRef<HTMLElement | null>(null)
+  const threadEndRef = useRef<HTMLDivElement | null>(null)
 
   const [draftVersion, setDraftVersion] = useState<number>(1)
   const [draft, setDraft] = useState<Draft>({ ...EMPTY_DRAFT })
   const [savedDraft, setSavedDraft] = useState<Draft>({ ...EMPTY_DRAFT })
-  const [missingFields, setMissingFields] = useState<Array<keyof Draft>>([
-    'description',
-    'location',
-    'urgency',
-  ])
+  const [missingFields, setMissingFields] = useState<Array<keyof Draft>>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [categoriesError, setCategoriesError] = useState(false)
+
+  const [reviewRequested, setReviewRequested] = useState(false)
+  const [editingDetails, setEditingDetails] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [confirmKey, setConfirmKey] = useState<string>(() => crypto.randomUUID())
   const [submission, setSubmission] = useState<Submission | null>(null)
+  const [copiedRef, setCopiedRef] = useState(false)
+
   const [error, setError] = useState<{ message: string; requestId?: string | undefined } | null>(null)
   const [infoNotice, setInfoNotice] = useState<string | null>(null)
   const [reloadRetry, setReloadRetry] = useState<{ preserveLocalDraft: boolean; reason: 'conflict' | 'restore' } | null>(null)
   const reloadAbortRef = useRef<AbortController | null>(null)
 
   const isDraftDirty = !draftsEqual(draft, savedDraft)
-  const currentStep: 1 | 2 | 3 = submission ? 3 : savedDraft.description ? 2 : 1
+  const showSummaryPanel = Boolean(
+    hasUsefulDraft(savedDraft) || reviewRequested || editingDetails || isDraftDirty,
+  )
+  const hasConversation = turns.length > 0 || Boolean(conversationId)
 
-  const focusPreferredInput = useCallback(() => {
+  useEffect(() => {
     const pref = preferredInputRef.current
-    if (!pref) return
+    if (!pref || submission) return
     preferredInputRef.current = null
     window.setTimeout(() => {
       if (pref === 'voice' && voiceBtnRef.current) voiceBtnRef.current.focus()
       else messageInputRef.current?.focus()
     }, 0)
-  }, [])
+  }, [submission])
 
   useEffect(() => {
-    if (conversationId && !submission) focusPreferredInput()
-  }, [conversationId, submission, focusPreferredInput])
+    if (turns.length > 0) {
+      threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [turns.length])
 
   const loadCategories = useCallback(async (signal?: AbortSignal) => {
     if (!accessToken) return
@@ -157,11 +156,8 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
       ...(signal ? { signal } : {}),
     })
     if (signal?.aborted) return
-    if (res.ok) {
-      setCategories(res.data.data)
-    } else {
-      setCategoriesError(true)
-    }
+    if (res.ok) setCategories(res.data.data)
+    else setCategoriesError(true)
   }, [accessToken])
 
   useEffect(() => {
@@ -313,28 +309,26 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
     })
   }, [conversationId, accessToken, submission, reloadConversation, t])
 
-  async function startConversation() {
-    if (!accessToken || starting) return
-    setStarting(true)
-    setError(null)
-    setInfoNotice(null)
+  const ensureConversation = useCallback(async (): Promise<string | null> => {
+    if (conversationId) return conversationId
+    if (!accessToken) return null
     const lng = language.safeParse(i18n.language).data ?? 'en'
     const res = await callApi({
       route: 'conversations',
       token: accessToken,
       input: { language: lng, idempotencyKey: crypto.randomUUID() },
     })
-    setStarting(false)
     if (!res.ok) {
-      if (handleAuthFailure(res.code)) return
+      if (handleAuthFailure(res.code)) return null
       setError({ message: t(errorKeyForCode(res.code)), requestId: res.requestId })
-      return
+      return null
     }
     const newId = res.data.data.conversationId
     shouldRestoreFromUrlRef.current = false
     setConversationId(newId)
     window.history.replaceState(null, '', `/citizen/new?conversation=${encodeURIComponent(newId)}`)
-  }
+    return newId
+  }, [conversationId, accessToken, i18n.language, handleAuthFailure, t])
 
   async function handleConflict(convId: string, requestId: string | undefined, preserveLocalDraft: boolean) {
     const reloaded = await reloadConversation(convId, preserveLocalDraft)
@@ -351,7 +345,7 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
 
   async function sendMessage(e: FormEvent) {
     e.preventDefault()
-    if (!accessToken || !conversationId || sending) return
+    if (!accessToken || sending) return
     const trimmed = messageText.trim()
     const parsed = routes.messages.input.safeParse({
       text: trimmed,
@@ -367,9 +361,16 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
     setSending(true)
     setError(null)
     setInfoNotice(null)
+
+    const activeId = await ensureConversation()
+    if (!activeId) {
+      setSending(false)
+      return
+    }
+
     const res = await callApi({
       route: 'messages',
-      params: { id: conversationId },
+      params: { id: activeId },
       token: accessToken,
       input: parsed.data,
     })
@@ -377,7 +378,7 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
     if (!res.ok) {
       if (handleAuthFailure(res.code)) return
       if (res.code === 'CONFLICT') {
-        await handleConflict(conversationId, res.requestId, isDraftDirty)
+        await handleConflict(activeId, res.requestId, isDraftDirty)
         return
       }
       setError({ message: t(errorKeyForCode(res.code)), requestId: res.requestId })
@@ -398,6 +399,16 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
     setDraftVersion(reply.draftVersion)
     setMissingFields(reply.missingFields)
     setConfirmKey(crypto.randomUUID())
+  }
+
+  async function openManualReview() {
+    setError(null)
+    setInfoNotice(null)
+    const activeId = await ensureConversation()
+    if (!activeId) return
+    setReviewRequested(true)
+    setEditingDetails(true)
+    window.setTimeout(() => summaryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40)
   }
 
   async function saveDraftChanges(e: FormEvent) {
@@ -438,6 +449,7 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
     setDraftVersion(reply.draftVersion)
     setMissingFields(reply.missingFields)
     setConfirmKey(crypto.randomUUID())
+    setEditingDetails(false)
   }
 
   async function confirmSubmission() {
@@ -476,10 +488,26 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
     setSubmission(res.data.data)
   }
 
+  async function copyReceiptReference(ref: string) {
+    try {
+      await navigator.clipboard.writeText(ref)
+      setCopiedRef(true)
+      window.setTimeout(() => setCopiedRef(false), 2000)
+    } catch {
+      /* Clipboard may be restricted. */
+    }
+  }
+
+  const categoryName = savedDraft.categoryId
+    ? (() => {
+        const match = categories.find(c => c.categoryId === savedDraft.categoryId)
+        return match ? `${match.category} — ${match.subcategory}` : savedDraft.categoryId
+      })()
+    : null
+
   if (submission) {
     return (
-      <div className="intake-page">
-        <IntakeStepper step={3} />
+      <div className="intake-shell intake-receipt-wrap">
         <section className="intake-receipt" aria-labelledby="receipt-title">
           <div className="receipt-status">
             <CheckCircle2 size={20} aria-hidden />
@@ -487,37 +515,32 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
           </div>
           <h1 id="receipt-title">{t('receiptTitle')}</h1>
           <p>{t('receiptBody')}</p>
-          <dl className="receipt-meta">
+          <div className="receipt-ref-card">
             <div>
-              <dt>{t('receiptReference')}</dt>
-              <dd>{submission.reference}</dd>
+              <span className="receipt-ref-label">{t('receiptReference')}</span>
+              <strong className="tabular">{submission.reference}</strong>
             </div>
-          </dl>
-          <div className="receipt-actions">
-            <AppLink to="/citizen/grievances" navigate={navigate} className="btn-link">
-              {t('viewMyCases')}
-            </AppLink>
-            <ActionButton
-              variant="secondary"
-              onClick={() => {
-                stopVoice(true)
-                setSubmission(null)
-                setConversationId(null)
-                setTurns([])
-                setMessageText('')
-                setMessageSource('text')
-                setDraftVersion(1)
-                setDraft({ ...EMPTY_DRAFT })
-                setSavedDraft({ ...EMPTY_DRAFT })
-                setMissingFields(['description', 'location', 'urgency'])
-                setConfirmKey(crypto.randomUUID())
-                setError(null)
-                setInfoNotice(null)
-                window.history.replaceState(null, '', '/citizen/new')
-              }}
+            <button
+              type="button"
+              className="copy-ref-btn"
+              onClick={() => void copyReceiptReference(submission.reference)}
             >
-              {t('submitAnother')}
-            </ActionButton>
+              {copiedRef ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+              <span>{copiedRef ? t('referenceCopied') : t('copyReference')}</span>
+            </button>
+          </div>
+          <div className="receipt-actions">
+            <AppLink
+              to={`/citizen/grievances/${encodeURIComponent(submission.grievanceId)}`}
+              navigate={navigate}
+              className="btn-link"
+            >
+              <span>{t('trackGrievanceCta')}</span>
+              <ArrowRight size={15} aria-hidden />
+            </AppLink>
+            <AppLink to="/citizen" navigate={navigate} className="btn-link secondary">
+              {t('returnHomeCta')}
+            </AppLink>
           </div>
         </section>
       </div>
@@ -525,16 +548,7 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
   }
 
   return (
-    <div className="intake-page">
-      <div className="view-header">
-        <div>
-          <h1>{t('newTitle')}</h1>
-          <p className="demo-banner">{t('newSubtitle')}</p>
-        </div>
-      </div>
-
-      <IntakeStepper step={currentStep} />
-
+    <div className={showSummaryPanel ? 'intake-shell with-summary' : hasConversation ? 'intake-shell conversational' : 'intake-shell starter'}>
       {infoNotice && !error && <StatePanel tone="info" message={infoNotice} />}
       {error && (
         <StatePanel
@@ -576,215 +590,286 @@ export function CitizenIntakeView({ navigate }: { navigate: (to: string, replace
         />
       )}
 
-      {!conversationId ? (
-        <section className="intake-start">
-          <p className="demo-banner">{t('privacy')}</p>
-          <ActionButton onClick={() => void startConversation()} disabled={starting}>
-            {starting ? t('startingIntake') : t('startIntake')}
-          </ActionButton>
-        </section>
-      ) : (
-        <div className="intake-grid">
-          <section className="intake-panel" aria-labelledby="chat-heading">
-            <h2 id="chat-heading">{t('conversationHeading')}</h2>
-            {turns.length > 0 && (
-              <ol className="chat-thread">
-                {turns.map(turn => (
-                  <li key={turn.id} className={`chat-turn ${turn.sender}`}>
-                    {turn.sender === 'assistant' && (
-                      <img src="/nivaran.webp" alt="" width="24" height="24" className="chat-avatar" />
-                    )}
-                    <div className="chat-bubble">
-                      <p>{turn.text}</p>
-                      {turn.sender === 'citizen' && turn.source === 'transcript' && (
-                        <span className="chat-source-note">{t('voiceSourceBadge')}</span>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
-            <form onSubmit={sendMessage} noValidate>
-              <div className="voice-box" data-recording={speechState === 'recording'} aria-labelledby="voice-heading">
-                <div className="voice-header">
-                  <h3 id="voice-heading">{t('voiceHeading')}</h3>
-                  {messageSource === 'transcript' && (
-                    <span className="version-tag">{t('voiceSourceBadge')}</span>
+      <div className={showSummaryPanel ? 'intake-split' : 'intake-center'}>
+        <section className="intake-conversation" aria-labelledby="intake-heading">
+          {!hasConversation ? (
+            <div className="intake-hero">
+              <img src="/nivaran.webp" alt="" width="40" height="40" className="intake-hero-mark" />
+              <h1 id="intake-heading">{t('intakeStartHeading')}</h1>
+              <p className="intake-hero-hint">{t('intakeStartHint')}</p>
+            </div>
+          ) : (
+            <div className="intake-thread-head">
+              <h1 id="intake-heading">{t('navNewGrievance')}</h1>
+            </div>
+          )}
+
+          {turns.length > 0 && (
+            <>
+            <ol className="chat-thread" aria-live="polite">
+              {turns.map(turn => (
+                <li key={turn.id} className={`chat-turn ${turn.sender}`}>
+                  {turn.sender === 'assistant' && (
+                    <img src="/nivaran.webp" alt="" width="26" height="26" className="chat-avatar" />
                   )}
+                  <div className="chat-bubble">
+                    <p>{turn.text}</p>
+                    {turn.sender === 'citizen' && turn.source === 'transcript' && (
+                      <span className="chat-source-note">{t('voiceSourceBadge')}</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+              {sending && (
+                <li className="chat-turn assistant">
+                  <img src="/nivaran.webp" alt="" width="26" height="26" className="chat-avatar" />
+                  <div className="chat-bubble pending-bubble">
+                    <p role="status">{t('sendingMessage')}</p>
+                  </div>
+                </li>
+              )}
+            </ol>
+            <div ref={threadEndRef} />
+          </>
+          )}
+
+          <form className="composer-card" onSubmit={sendMessage} noValidate>
+            {speechState === 'recording' && (
+              <div className="composer-recording-bar" role="status">
+                <span className="recording-dot" aria-hidden />
+                <span>{t('voiceRecording')}</span>
+                <div className="waveform compact" aria-hidden="true">
+                  <i /><i /><i /><i /><i />
                 </div>
-                <p className="voice-note">{t('voiceConsentNote')}</p>
-                {speechState === 'recording' && (
-                  <div className="waveform" aria-hidden="true">
-                    <i /><i /><i /><i /><i /><i />
-                  </div>
-                )}
-                {!speechSupported ? (
-                  <p role="status" className="voice-feedback">{t('voiceUnsupported')}</p>
+                <div className="recording-actions">
+                  <button type="button" className="mini-action primary" onClick={() => stopVoice(false)}>
+                    <Square size={12} aria-hidden />
+                    <span>{t('voiceStop')}</span>
+                  </button>
+                  <button type="button" className="mini-action" onClick={() => stopVoice(true)}>
+                    <X size={13} aria-hidden />
+                    <span>{t('voiceCancel')}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <label htmlFor="intake-message" className="sr-only">{t('messageLabel')}</label>
+            <textarea
+              ref={messageInputRef}
+              id="intake-message"
+              rows={hasConversation ? 2 : 3}
+              placeholder={t('messagePlaceholder')}
+              value={messageText}
+              onChange={e => {
+                const next = e.target.value
+                setMessageText(next)
+                if (!next.trim()) setMessageSource('text')
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  e.currentTarget.form?.requestSubmit()
+                }
+              }}
+            />
+
+            <div className="composer-toolbar">
+              <div className="composer-toolbar-left">
+                {speechSupported ? (
+                  speechState !== 'recording' && (
+                    <button
+                      ref={voiceBtnRef}
+                      type="button"
+                      className="composer-mic-btn"
+                      onClick={startVoice}
+                      disabled={sending}
+                    >
+                      <Mic size={16} aria-hidden />
+                      <span>{speechState === 'error' ? t('voiceRetry') : t('voiceStart')}</span>
+                    </button>
+                  )
                 ) : (
-                  <div className="voice-controls">
-                    {speechState !== 'recording' ? (
-                      <button
-                        ref={voiceBtnRef}
-                        type="button"
-                        className="secondary-btn"
-                        onClick={startVoice}
-                        disabled={sending}
-                      >
-                        <Mic size={16} aria-hidden />
-                        {speechState === 'error' ? t('voiceRetry') : t('voiceStart')}
-                      </button>
-                    ) : (
-                      <>
-                        <ActionButton onClick={() => stopVoice(false)}>
-                          <Square size={16} aria-hidden />
-                          {t('voiceStop')}
-                        </ActionButton>
-                        <ActionButton variant="secondary" onClick={() => stopVoice(true)}>
-                          <X size={16} aria-hidden />
-                          {t('voiceCancel')}
-                        </ActionButton>
-                      </>
-                    )}
-                  </div>
+                  <span className="composer-inline-note">{t('voiceUnsupported')}</span>
                 )}
-                {speechState === 'recording' && (
-                  <p role="status" className="voice-feedback recording">{t('voiceRecording')}</p>
-                )}
-                {speechState === 'ready' && (
-                  <p role="status" className="voice-feedback">{t('voiceReadyEdit')}</p>
-                )}
-                {speechState === 'error' && speechError && (
-                  <p role="alert" className="voice-feedback error">
-                    {t(
-                      speechError === 'denied'
-                        ? 'voiceDenied'
-                        : speechError === 'noSpeech'
-                          ? 'voiceNoSpeech'
-                          : speechError === 'unsupported'
-                            ? 'voiceUnsupported'
-                            : 'voiceFailed',
-                    )}
-                  </p>
+                {messageSource === 'transcript' && (
+                  <span className="source-pill">{t('voiceSourceBadge')}</span>
                 )}
               </div>
+              <ActionButton type="submit" disabled={sending || speechState === 'recording'}>
+                <Send size={15} aria-hidden />
+                <span>{sending ? t('sendingMessage') : t('sendMessage')}</span>
+              </ActionButton>
+            </div>
 
-              <Field htmlFor="intake-message" label={t('messageLabel')}>
-                <textarea
-                  ref={messageInputRef}
-                  id="intake-message"
-                  rows={3}
-                  placeholder={t('messagePlaceholder')}
-                  value={messageText}
-                  onChange={e => {
-                    const next = e.target.value
-                    setMessageText(next)
-                    if (!next.trim()) setMessageSource('text')
-                  }}
-                />
-              </Field>
-              <div className="composer-actions">
-                <ActionButton type="submit" disabled={sending || speechState === 'recording'}>
-                  <Send size={15} aria-hidden />
-                  <span>{sending ? t('sendingMessage') : t('sendMessage')}</span>
-                </ActionButton>
-                {savedDraft.description && (
+            {speechState === 'ready' && (
+              <p role="status" className="composer-status">{t('voiceReadyEdit')}</p>
+            )}
+            {speechState === 'error' && speechError && (
+              <p role="alert" className="composer-status error">
+                {t(
+                  speechError === 'denied'
+                    ? 'voiceDenied'
+                    : speechError === 'noSpeech'
+                      ? 'voiceNoSpeech'
+                      : speechError === 'unsupported'
+                        ? 'voiceUnsupported'
+                        : 'voiceFailed',
+                )}
+              </p>
+            )}
+            {!hasConversation && speechSupported && speechState === 'idle' && (
+              <p className="composer-privacy-note">{t('voiceConsentNote')}</p>
+            )}
+          </form>
+
+          {!showSummaryPanel && (
+            <div className="intake-manual-row">
+              <button
+                type="button"
+                className="text-link-btn"
+                onClick={() => void openManualReview()}
+              >
+                <PenLine size={14} aria-hidden />
+                <span>{t('manualDetailsLink')}</span>
+              </button>
+            </div>
+          )}
+        </section>
+
+        {showSummaryPanel && (
+          <section ref={summaryRef} className="intake-summary-card" aria-labelledby="summary-heading">
+            <div className="summary-head">
+              <h2 id="summary-heading">{t('reviewGrievanceHeading')}</h2>
+              {!editingDetails && (
+                <button
+                  type="button"
+                  className="text-link-btn"
+                  onClick={() => setEditingDetails(true)}
+                >
+                  <PenLine size={14} aria-hidden />
+                  <span>{t('editDetails')}</span>
+                </button>
+              )}
+            </div>
+
+            {missingFields.length > 0 && !editingDetails && (
+              <div className="summary-missing-note" role="status">
+                <strong>{t('missingDetailsHeading')}:</strong>{' '}
+                {missingFields
+                  .map(field => t(`field${field.charAt(0).toUpperCase()}${field.slice(1)}` as 'fieldDescription'))
+                  .join(', ')}
+              </div>
+            )}
+
+            {editingDetails ? (
+              <form onSubmit={saveDraftChanges} noValidate>
+                <Field htmlFor="draft-description" label={t('fieldDescription')}>
+                  <textarea
+                    id="draft-description"
+                    rows={3}
+                    value={draft.description ?? ''}
+                    onChange={e => setDraft(prev => ({ ...prev, description: e.target.value || null }))}
+                  />
+                </Field>
+                <Field htmlFor="draft-location" label={t('fieldLocation')}>
+                  <input
+                    id="draft-location"
+                    type="text"
+                    value={draft.location ?? ''}
+                    onChange={e => setDraft(prev => ({ ...prev, location: e.target.value || null }))}
+                  />
+                </Field>
+                <Field htmlFor="draft-category" label={t('fieldCategory')}>
+                  <select
+                    id="draft-category"
+                    value={draft.categoryId ?? ''}
+                    onChange={e => setDraft(prev => ({ ...prev, categoryId: e.target.value || null }))}
+                  >
+                    <option value="">{t('selectCategory')}</option>
+                    {categories.map(c => (
+                      <option key={c.categoryId} value={c.categoryId}>
+                        {c.category} — {c.subcategory}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field htmlFor="draft-urgency" label={t('fieldUrgency')}>
+                  <select
+                    id="draft-urgency"
+                    value={draft.urgency ?? ''}
+                    onChange={e =>
+                      setDraft(prev => ({
+                        ...prev,
+                        urgency: e.target.value ? priority.parse(e.target.value) : null,
+                      }))
+                    }
+                  >
+                    <option value="">{t('selectUrgency')}</option>
+                    {priority.options.map(p => (
+                      <option key={p} value={p}>{t(`priority_${p}`)}</option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="summary-edit-actions">
+                  <ActionButton type="submit" disabled={savingDraft || confirming}>
+                    {savingDraft ? t('savingDraft') : t('saveDraft')}
+                  </ActionButton>
                   <ActionButton
                     variant="secondary"
-                    className="mobile-review-jump"
-                    onClick={() => draftPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                    onClick={() => {
+                      setDraft(savedDraft)
+                      setEditingDetails(false)
+                    }}
+                    disabled={savingDraft}
                   >
-                    <span>{t('reviewDraftJump')}</span>
-                    <ArrowRight size={15} aria-hidden />
+                    {t('cancelEdit')}
+                  </ActionButton>
+                </div>
+              </form>
+            ) : (
+              <dl className="summary-dl">
+                <div>
+                  <dt>{t('fieldDescription')}</dt>
+                  <dd>{savedDraft.description ?? t('notProvidedYet')}</dd>
+                </div>
+                <div>
+                  <dt>{t('fieldLocation')}</dt>
+                  <dd>{savedDraft.location ?? t('notProvidedYet')}</dd>
+                </div>
+                <div>
+                  <dt>{t('fieldCategory')}</dt>
+                  <dd>{categoryName ?? t('notProvidedYet')}</dd>
+                </div>
+                <div>
+                  <dt>{t('fieldUrgency')}</dt>
+                  <dd>{savedDraft.urgency ? t(`priority_${savedDraft.urgency}`) : t('notProvidedYet')}</dd>
+                </div>
+              </dl>
+            )}
+
+            <div className="summary-confirm-area">
+              <p className="confirm-notice">
+                {isDraftDirty ? t('saveDraftFirst') : t('confirmWarning')}
+              </p>
+              <div className="summary-confirm-actions">
+                {!editingDetails && (
+                  <ActionButton variant="secondary" onClick={() => setEditingDetails(true)}>
+                    {t('editDetails')}
                   </ActionButton>
                 )}
-              </div>
-            </form>
-
-            {missingFields.length > 0 && (
-              <div className="missing-box" role="status">
-                <h3>{t('missingDetailsHeading')}</h3>
-                <ul>
-                  {missingFields.map(field => (
-                    <li key={field}>{t(`field${field.charAt(0).toUpperCase()}${field.slice(1)}` as 'fieldDescription')}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
-
-          <section ref={draftPanelRef} className="intake-panel" aria-labelledby="draft-heading">
-            <div className="draft-header">
-              <h2 id="draft-heading">{t('draftHeading')}</h2>
-              <span className="version-tag tabular">{t('draftVersionLabel')} · {draftVersion}</span>
-            </div>
-
-            <form onSubmit={saveDraftChanges} noValidate>
-              <Field htmlFor="draft-description" label={t('fieldDescription')}>
-                <textarea
-                  id="draft-description"
-                  rows={3}
-                  value={draft.description ?? ''}
-                  onChange={e => setDraft(prev => ({ ...prev, description: e.target.value || null }))}
-                />
-              </Field>
-              <Field htmlFor="draft-location" label={t('fieldLocation')}>
-                <input
-                  id="draft-location"
-                  type="text"
-                  value={draft.location ?? ''}
-                  onChange={e => setDraft(prev => ({ ...prev, location: e.target.value || null }))}
-                />
-              </Field>
-              <Field htmlFor="draft-category" label={t('fieldCategory')}>
-                <select
-                  id="draft-category"
-                  value={draft.categoryId ?? ''}
-                  onChange={e => setDraft(prev => ({ ...prev, categoryId: e.target.value || null }))}
+                <ActionButton
+                  fullWidth={editingDetails}
+                  onClick={() => void confirmSubmission()}
+                  disabled={confirming || savingDraft || isDraftDirty || !savedDraft.description}
                 >
-                  <option value="">{t('selectCategory')}</option>
-                  {categories.map(c => (
-                    <option key={c.categoryId} value={c.categoryId}>
-                      {c.category} — {c.subcategory}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field htmlFor="draft-urgency" label={t('fieldUrgency')}>
-                <select
-                  id="draft-urgency"
-                  value={draft.urgency ?? ''}
-                  onChange={e =>
-                    setDraft(prev => ({
-                      ...prev,
-                      urgency: e.target.value ? priority.parse(e.target.value) : null,
-                    }))
-                  }
-                >
-                  <option value="">{t('selectUrgency')}</option>
-                  {priority.options.map(p => (
-                    <option key={p} value={p}>{t(`priority_${p}`)}</option>
-                  ))}
-                </select>
-              </Field>
-              <ActionButton type="submit" variant="secondary" disabled={savingDraft || confirming}>
-                {savingDraft ? t('savingDraft') : t('saveDraft')}
-              </ActionButton>
-            </form>
-
-            <div className={isDraftDirty ? 'confirm-box dirty' : 'confirm-box'}>
-              <h3>{t('confirmHeading')}</h3>
-              <p className="confirm-notice">{isDraftDirty ? t('saveDraftFirst') : t('confirmWarning')}</p>
-              <ActionButton
-                fullWidth
-                onClick={() => void confirmSubmission()}
-                disabled={confirming || savingDraft || isDraftDirty || !savedDraft.description}
-              >
-                {confirming ? t('confirmingSubmit') : t('confirmSubmit')}
-              </ActionButton>
+                  {confirming ? t('confirmingSubmit') : t('confirmSubmit')}
+                </ActionButton>
+              </div>
             </div>
           </section>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   )
 }

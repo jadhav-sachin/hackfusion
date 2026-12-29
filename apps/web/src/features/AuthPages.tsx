@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, Eye, EyeOff } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 import { language, routes, type Language } from '@nivaran/contracts'
 import { StatePanel } from '../components/StatePanel'
-import { callApi, errorKeyForCode } from '../lib/api'
+import { authErrorKey, callApi } from '../lib/api'
 import { defaultRouteForRole, sanitizeReturnTo, useAuth } from '../lib/auth'
 import { labels } from '../lib/locale'
 import { AppLink } from '../lib/router'
@@ -11,25 +11,18 @@ import { AppLink } from '../lib/router'
 function AuthCardShell({
   titleId,
   title,
-  navigate,
   children,
 }: {
   titleId: string
   title: string
-  navigate: (to: string) => void
   children: ReactNode
 }) {
-  const { t } = useTranslation()
   return (
     <div className="auth-page">
       <section className="auth-card" aria-labelledby={titleId}>
         <h1 id={titleId}>{title}</h1>
         {children}
       </section>
-      <AppLink to="/" navigate={navigate} className="auth-back-below">
-        <ArrowLeft size={16} aria-hidden />
-        {t('backHome')}
-      </AppLink>
     </div>
   )
 }
@@ -43,6 +36,7 @@ function PasswordField({
   minLength,
   maxLength,
   hint,
+  errorText,
   labelAction,
   invalid,
   inputRef,
@@ -55,6 +49,7 @@ function PasswordField({
   minLength?: number
   maxLength?: number
   hint?: string
+  errorText?: string | undefined
   labelAction?: ReactNode
   invalid?: boolean
   inputRef?: React.RefObject<HTMLInputElement | null>
@@ -62,6 +57,8 @@ function PasswordField({
   const { t } = useTranslation()
   const [visible, setVisible] = useState(false)
   const hintId = hint ? `${id}-hint` : undefined
+  const errorId = errorText ? `${id}-error` : undefined
+  const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined
   return (
     <div className="field">
       <div className="field-label-row">
@@ -76,8 +73,8 @@ function PasswordField({
           autoComplete={autoComplete}
           minLength={minLength}
           maxLength={maxLength}
-          aria-describedby={hintId}
-          aria-invalid={invalid ? true : undefined}
+          aria-describedby={describedBy}
+          aria-invalid={invalid || errorText ? true : undefined}
           required
           value={value}
           onChange={e => onChange(e.target.value)}
@@ -92,9 +89,19 @@ function PasswordField({
           {visible ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
         </button>
       </div>
-      {hint && <span id={hintId} className="field-hint">{hint}</span>}
+      {errorText ? (
+        <span id={errorId} className="field-error">{errorText}</span>
+      ) : (
+        hint && <span id={hintId} className="field-hint">{hint}</span>
+      )}
     </div>
   )
+}
+
+function fieldMessage(t: (key: 'errInvalidEmail' | 'errWeakPassword' | 'errValidation') => string, field: 'email' | 'password' | 'tokenHash'): string {
+  if (field === 'email') return t('errInvalidEmail')
+  if (field === 'password') return t('errWeakPassword')
+  return t('errValidation')
 }
 
 export function UnifiedAuthPage({
@@ -117,6 +124,7 @@ export function UnifiedAuthPage({
     message: string
     requestId?: string | undefined
     field?: 'email' | 'password'
+    fieldError?: string | undefined
   } | null>(null)
   const emailRef = useRef<HTMLInputElement | null>(null)
   const passwordRef = useRef<HTMLInputElement | null>(null)
@@ -144,7 +152,11 @@ export function UnifiedAuthPage({
       if (!parsed.success) {
         const firstPath = parsed.error.issues[0]?.path[0]
         const field = firstPath === 'password' ? 'password' : 'email'
-        setError({ message: t('errValidation'), field })
+        setError({
+          message: t('errValidation'),
+          field,
+          fieldError: field === 'email' ? t('errInvalidEmail') : t('errValidation'),
+        })
         if (field === 'password') passwordRef.current?.focus()
         else emailRef.current?.focus()
         return
@@ -154,10 +166,10 @@ export function UnifiedAuthPage({
       const res = await callApi({ route: 'signIn', input: parsed.data })
       setPending(false)
       if (!res.ok) {
-        setError({ message: t(errorKeyForCode(res.code)), requestId: res.requestId })
+        setError({ message: t(authErrorKey(res.code, res.reason)), requestId: res.requestId })
         return
       }
-      setAuth(res.data.data.session, res.data.data.accessToken)
+      setAuth(res.data.data.session, res.data.data.accessToken, parsed.data.email)
       const returnTo = new URLSearchParams(window.location.search).get('returnTo')
       navigate(sanitizeReturnTo(returnTo, res.data.data.session.profile.role), true)
       return
@@ -172,7 +184,11 @@ export function UnifiedAuthPage({
     if (!parsed.success) {
       const firstPath = parsed.error.issues[0]?.path[0]
       const field = firstPath === 'password' ? 'password' : 'email'
-      setError({ message: t('errValidation'), field })
+      setError({
+        message: t('errValidation'),
+        field,
+        fieldError: fieldMessage(t, field),
+      })
       if (field === 'password') passwordRef.current?.focus()
       else emailRef.current?.focus()
       return
@@ -182,7 +198,7 @@ export function UnifiedAuthPage({
     const res = await callApi({ route: 'signUp', input: parsed.data })
     setPending(false)
     if (!res.ok) {
-      setError({ message: t(errorKeyForCode(res.code)), requestId: res.requestId })
+      setError({ message: t(authErrorKey(res.code, res.reason)), requestId: res.requestId })
       return
     }
     const payload = res.data.data
@@ -191,12 +207,12 @@ export function UnifiedAuthPage({
       setPassword('')
       return
     }
-    setAuth(payload.session, payload.accessToken)
+    setAuth(payload.session, payload.accessToken, parsed.data.email)
     navigate(defaultRouteForRole(payload.session.profile.role), true)
   }
 
   return (
-    <AuthCardShell titleId="auth-title" title={t('authTitle')} navigate={navigate}>
+    <AuthCardShell titleId="auth-title" title={t('authTitle')}>
       <nav className="auth-tabs" aria-label={t('authModeLabel')}>
         <AppLink
           to={`/sign-in${search}`}
@@ -237,10 +253,14 @@ export function UnifiedAuthPage({
               type="email"
               autoComplete="email"
               aria-invalid={error?.field === 'email' ? true : undefined}
+              aria-describedby={error?.field === 'email' && error.fieldError ? 'signin-email-error' : undefined}
               required
               value={email}
               onChange={e => setEmail(e.target.value)}
             />
+            {error?.field === 'email' && error.fieldError && (
+              <span id="signin-email-error" className="field-error">{error.fieldError}</span>
+            )}
           </div>
           <PasswordField
             id="signin-password"
@@ -250,6 +270,7 @@ export function UnifiedAuthPage({
             autoComplete="current-password"
             maxLength={128}
             invalid={error?.field === 'password'}
+            errorText={error?.field === 'password' ? error.fieldError : undefined}
             inputRef={passwordRef}
             labelAction={
               <AppLink to="/forgot-password" navigate={navigate} className="field-inline-link">
@@ -272,10 +293,14 @@ export function UnifiedAuthPage({
               type="email"
               autoComplete="email"
               aria-invalid={error?.field === 'email' ? true : undefined}
+              aria-describedby={error?.field === 'email' && error.fieldError ? 'signup-email-error' : undefined}
               required
               value={email}
               onChange={e => setEmail(e.target.value)}
             />
+            {error?.field === 'email' && error.fieldError && (
+              <span id="signup-email-error" className="field-error">{error.fieldError}</span>
+            )}
           </div>
           <PasswordField
             id="signup-password"
@@ -287,6 +312,7 @@ export function UnifiedAuthPage({
             maxLength={128}
             hint={t('passwordHint')}
             invalid={error?.field === 'password'}
+            errorText={error?.field === 'password' ? error.fieldError : undefined}
             inputRef={passwordRef}
           />
           <div className="field">
@@ -327,7 +353,7 @@ export function ForgotPasswordPage({ navigate }: { navigate: (to: string) => voi
       redirectTo: `${window.location.origin}/reset-password`,
     })
     if (!parsed.success) {
-      setError({ message: t('errValidation'), invalidEmail: true })
+      setError({ message: t('errInvalidEmail'), invalidEmail: true })
       emailRef.current?.focus()
       return
     }
@@ -336,14 +362,14 @@ export function ForgotPasswordPage({ navigate }: { navigate: (to: string) => voi
     const res = await callApi({ route: 'recover', input: parsed.data })
     setPending(false)
     if (!res.ok) {
-      setError({ message: t(errorKeyForCode(res.code)), requestId: res.requestId })
+      setError({ message: t(authErrorKey(res.code, res.reason)), requestId: res.requestId })
       return
     }
     setSent(true)
   }
 
   return (
-    <AuthCardShell titleId="forgot-title" title={t('forgotTitle')} navigate={navigate}>
+    <AuthCardShell titleId="forgot-title" title={t('forgotTitle')}>
       <div className="auth-card-title-gap" />
       {sent && <StatePanel tone="info" message={t('recoverSent')} />}
       {error && <StatePanel tone="error" message={error.message} requestId={error.requestId} referenceLabel={t('reference')} />}
@@ -384,6 +410,7 @@ export function ResetPasswordPage({ navigate }: { navigate: (to: string) => void
     message: string
     requestId?: string | undefined
     field?: 'email' | 'tokenHash' | 'password'
+    fieldError?: string | undefined
   } | null>(null)
   const emailRef = useRef<HTMLInputElement | null>(null)
   const tokenRef = useRef<HTMLInputElement | null>(null)
@@ -410,7 +437,7 @@ export function ResetPasswordPage({ navigate }: { navigate: (to: string) => void
     if (!parsed.success) {
       const firstPath = parsed.error.issues[0]?.path[0]
       const field = firstPath === 'password' ? 'password' : firstPath === 'tokenHash' ? 'tokenHash' : 'email'
-      setError({ message: t('errValidation'), field })
+      setError({ message: t('errValidation'), field, fieldError: fieldMessage(t, field) })
       if (field === 'password') passwordRef.current?.focus()
       else if (field === 'tokenHash') tokenRef.current?.focus()
       else emailRef.current?.focus()
@@ -421,14 +448,14 @@ export function ResetPasswordPage({ navigate }: { navigate: (to: string) => void
     const res = await callApi({ route: 'resetPassword', input: parsed.data })
     setPending(false)
     if (!res.ok) {
-      setError({ message: t(errorKeyForCode(res.code)), requestId: res.requestId })
+      setError({ message: t(authErrorKey(res.code, res.reason)), requestId: res.requestId })
       return
     }
     setDone(true)
   }
 
   return (
-    <AuthCardShell titleId="reset-title" title={t('resetTitle')} navigate={navigate}>
+    <AuthCardShell titleId="reset-title" title={t('resetTitle')}>
       <div className="auth-card-title-gap" />
       {done && <StatePanel tone="info" message={t('resetSuccess')} />}
       {error && <StatePanel tone="error" message={error.message} requestId={error.requestId} referenceLabel={t('reference')} />}
@@ -446,6 +473,9 @@ export function ResetPasswordPage({ navigate }: { navigate: (to: string) => void
               value={email}
               onChange={e => setEmail(e.target.value)}
             />
+            {error?.field === 'email' && error.fieldError && (
+              <span className="field-error">{error.fieldError}</span>
+            )}
           </div>
           <div className="field">
             <label htmlFor="reset-token">{t('tokenHashLabel')}</label>
@@ -458,6 +488,9 @@ export function ResetPasswordPage({ navigate }: { navigate: (to: string) => void
               value={tokenHash}
               onChange={e => setTokenHash(e.target.value)}
             />
+            {error?.field === 'tokenHash' && error.fieldError && (
+              <span className="field-error">{error.fieldError}</span>
+            )}
           </div>
           <PasswordField
             id="reset-password"
@@ -469,6 +502,7 @@ export function ResetPasswordPage({ navigate }: { navigate: (to: string) => void
             maxLength={128}
             hint={t('passwordHint')}
             invalid={error?.field === 'password'}
+            errorText={error?.field === 'password' ? error.fieldError : undefined}
             inputRef={passwordRef}
           />
           <button type="submit" className="btn-full" disabled={pending}>

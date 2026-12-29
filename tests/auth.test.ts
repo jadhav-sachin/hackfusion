@@ -437,4 +437,105 @@ describe('T04 safe redirects, recovery allowlist and auth HTTP routes', () => {
       server.close()
     }
   })
+
+  it('FIX04: maps missing schema (42P01) to 503 DEPENDENCY_UNAVAILABLE and logs sanitized requestId metadata', async () => {
+    const fixedNow = Date.parse('2026-12-27T10:00:00.000Z')
+    const nowSec = Math.floor(fixedNow / 1000)
+    const validToken = makeJwt({ iss: ISSUER, aud: 'authenticated', sub: CITIZEN_A_ID, exp: nowSec + 300 })
+
+    const missingTableError = Object.assign(new Error('relation "public.profiles" does not exist'), { code: '42P01' })
+    const logSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const auth = createAuthService({
+      supabaseUrl: SUPABASE_URL,
+      webOrigin: WEB_ORIGIN,
+      profiles: {
+        findByUserId: async () => { throw missingTableError },
+        provisionCitizen: async () => { throw missingTableError },
+        provisionStaff: async () => { throw missingTableError },
+        seedStaff: async () => { throw missingTableError },
+      },
+      gateway: {
+        signUp: async () => ({
+          userId: CITIZEN_B_ID,
+          accessToken: null,
+          refreshToken: null,
+          confirmationRequired: true,
+        }),
+        signInWithPassword: async () => ({
+          userId: CITIZEN_A_ID,
+          accessToken: validToken,
+          refreshToken: 'refresh-token',
+        }),
+        signOutLocal: async () => {},
+        completeRecovery: async () => {},
+        resetPasswordForEmail: async () => {},
+      },
+      jwtVerifier: createJwtVerifier({
+        supabaseUrl: SUPABASE_URL,
+        fetchJwks: async () => [publicJwk],
+        now: () => fixedNow,
+      }),
+    })
+
+    const app = createApp({ auth })
+    const server = app.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No listener')
+      const res = await fetch(`http://127.0.0.1:${address.port}/api/v1/auth/sign-in`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'citizen@example.org', password: 'SafePassword123!' }),
+      })
+      expect(res.status).toBe(503)
+      const parsed = errorEnvelope.parse(await res.json())
+      expect(parsed.error.code).toBe('DEPENDENCY_UNAVAILABLE')
+      expect(parsed.error.message).toBe('Authentication service unavailable')
+      expect(logSpy).toHaveBeenCalledWith('Auth operation failed', {
+        requestId: parsed.error.requestId,
+        op: 'signIn',
+        code: '42P01',
+      })
+    } finally {
+      logSpy.mockRestore()
+      server.close()
+    }
+  })
+
+  it('FIX04: maps Supabase rate-limit, email_not_confirmed, weak_password, and network errors cleanly', async () => {
+    const { createSupabaseAuthGateway } = await import('../apps/api/src/modules/auth/supabase-auth.js')
+
+    const makeGateway = (overrides: Record<string, unknown>) =>
+      createSupabaseAuthGateway(
+        () => ({ auth: overrides }) as unknown as Parameters<typeof createSupabaseAuthGateway>[0] extends () => infer C ? C : never,
+        SUPABASE_URL,
+        'anon-key',
+      )
+
+    const gwNotConfirmed = makeGateway({
+      signInWithPassword: async () => ({ data: { session: null, user: null }, error: { status: 400, code: 'email_not_confirmed' } }),
+    })
+    await expect(gwNotConfirmed.signInWithPassword({ email: 'a@example.org', password: 'SafePassword123!' }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN', message: 'Email confirmation required' })
+
+    const gwRateLimited = makeGateway({
+      signInWithPassword: async () => ({ data: { session: null, user: null }, error: { status: 429, code: 'over_request_rate_limit' } }),
+    })
+    await expect(gwRateLimited.signInWithPassword({ email: 'a@example.org', password: 'SafePassword123!' }))
+      .rejects.toMatchObject({ code: 'RATE_LIMITED' })
+
+    const gwWeakPassword = makeGateway({
+      signUp: async () => ({ data: { user: null, session: null }, error: { status: 422, code: 'weak_password' } }),
+    })
+    await expect(gwWeakPassword.signUp({ email: 'a@example.org', password: 'short' }))
+      .rejects.toMatchObject({ code: 'VALIDATION', message: 'Password does not meet requirements' })
+
+    const gwNetwork = makeGateway({
+      signInWithPassword: async () => { throw new TypeError('fetch failed') },
+    })
+    await expect(gwNetwork.signInWithPassword({ email: 'a@example.org', password: 'SafePassword123!' }))
+      .rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' })
+  })
 })

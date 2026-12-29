@@ -23,6 +23,9 @@ function start() {
       persistSession: false, autoRefreshToken: false, detectSessionInUrl: false,
     } }), url, key),
   }) : undefined
+  if (!auth) {
+    console.warn('Auth routes disabled: configure DATABASE_URL, SUPABASE_URL, and SUPABASE_ANON_KEY.')
+  }
   const domain = auth && database ? (() => {
     const policies = createPgPolicyRepository(database.pool)
     const store = createPgGrievanceStore(database.pool)

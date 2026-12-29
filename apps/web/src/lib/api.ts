@@ -9,13 +9,33 @@ import {
 } from '@nivaran/contracts'
 import type { LocaleKey } from './locale'
 
+export type ApiFailureReason =
+  | 'email_not_confirmed'
+  | 'weak_password'
+  | 'invalid_email'
+  | 'invalid_credentials'
+
 export type ApiResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: ErrorCode | 'NETWORK'; requestId?: string | undefined; status?: number }
+  | {
+      ok: false
+      code: ErrorCode | 'NETWORK'
+      reason?: ApiFailureReason | undefined
+      requestId?: string | undefined
+      status?: number
+    }
 
 type HealthResult =
   | { ok: true; data: HealthResponse['data'] }
   | { ok: false; requestId?: string | undefined }
+
+function reasonFromError(code: ErrorCode, message: string): ApiFailureReason | undefined {
+  if (code === 'FORBIDDEN' && message === 'Email confirmation required') return 'email_not_confirmed'
+  if (code === 'VALIDATION' && message === 'Password does not meet requirements') return 'weak_password'
+  if (code === 'VALIDATION' && message === 'Invalid email address') return 'invalid_email'
+  if (code === 'UNAUTHENTICATED' && message === 'Invalid email or password') return 'invalid_credentials'
+  return undefined
+}
 
 export function errorKeyForCode(code: ErrorCode | 'NETWORK'): LocaleKey {
   switch (code) {
@@ -26,9 +46,21 @@ export function errorKeyForCode(code: ErrorCode | 'NETWORK'): LocaleKey {
     case 'CONFLICT': return 'errConflict'
     case 'RATE_LIMITED': return 'errRateLimited'
     case 'DEPENDENCY_UNAVAILABLE': return 'unavailable'
-    case 'NETWORK': return 'unavailable'
+    case 'NETWORK': return 'errNetwork'
     default: return 'errGeneric'
   }
+}
+
+export function authErrorKey(
+  code: ErrorCode | 'NETWORK',
+  reason?: ApiFailureReason,
+): LocaleKey {
+  if (reason === 'email_not_confirmed') return 'errEmailNotConfirmed'
+  if (reason === 'weak_password') return 'errWeakPassword'
+  if (reason === 'invalid_email') return 'errInvalidEmail'
+  if (reason === 'invalid_credentials') return 'errInvalidCredentials'
+  if (code === 'DEPENDENCY_UNAVAILABLE') return 'errAuthUnavailable'
+  return errorKeyForCode(code)
 }
 
 export async function checkHealth(signal: AbortSignal): Promise<HealthResult> {
@@ -120,9 +152,11 @@ export async function callApi<N extends RouteName>(options: CallOptions<N>): Pro
 
     const failure = errorEnvelope.safeParse(raw)
     if (failure.success) {
+      const reason = reasonFromError(failure.data.error.code, failure.data.error.message)
       return {
         ok: false,
         code: failure.data.error.code,
+        ...(reason ? { reason } : {}),
         requestId: failure.data.error.requestId,
         status: response.status,
       }
