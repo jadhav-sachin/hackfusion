@@ -98,17 +98,17 @@ export function createSlaService(deps: {
     const phase1 = await store.withTransaction(async tx => {
       const existingOrder = await tx.getWorkOrderByIdempotencyKey(workOrderIdemKey)
       if (existingOrder) {
-        if (existingOrder.status === 'COMPLETED') {
+        if (existingOrder.status === 'COMPLETED' || existingOrder.status === 'FAILED') {
           const updatedAlert = await tx.updateAlertEscalation({
             alertId: alert.alertId,
             escalationWorkOrderId: existingOrder.workOrderId,
-            escalationStatus: 'COMPLETED',
-            receiptId: existingOrder.receiptId,
+            escalationStatus: existingOrder.status,
+            receiptId: existingOrder.status === 'COMPLETED' ? existingOrder.receiptId : null,
             at: now().toISOString(),
           })
           return {
             done: true as const,
-            status: 'COMPLETED' as const,
+            status: existingOrder.status,
             alert: updatedAlert ?? alert,
           }
         }
@@ -164,6 +164,11 @@ export function createSlaService(deps: {
         receiptId: resolvedReceiptId,
         at,
       })
+
+      // Only emit event, notification, and audit when this worker actually finalized the PENDING order.
+      if (!updatedOrder) {
+        return { status: resolvedStatus, alert: updatedAlert ?? alert }
+      }
 
       if (resolvedStatus === 'COMPLETED') {
         const eventId = randomUUID()
@@ -449,11 +454,9 @@ export function createSlaService(deps: {
               deduplicatedAlertCount++
             }
 
-            // Dispatch escalation when newly created OR recovering a previously PENDING/FAILED escalation.
-            if (
-              planned.shouldEscalate &&
-              (alert.escalationStatus === 'PENDING' || alert.escalationStatus === 'FAILED')
-            ) {
+            // Dispatch escalation when newly created or resuming a PENDING order after crash/restart.
+            // Terminal FAILED orders remain visible for human review/explicit retry instead of looping.
+            if (planned.shouldEscalate && alert.escalationStatus === 'PENDING') {
               const escalated = await dispatchEscalationForAlert({
                 alert,
                 grievance,

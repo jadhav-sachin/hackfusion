@@ -555,7 +555,7 @@ describe('T11 deduplication, escalation dispatch, recovery, and scheduler overla
     expect(store.getNotifications()).toHaveLength(1)
   })
 
-  it('records FAILED escalation honestly and recovers on next scan without duplicating alert or work order', async () => {
+  it('records FAILED escalation honestly and does not loop or duplicate audit/work orders on repeat scans', async () => {
     const g = makeGrievance()
     const store = createInMemorySlaStore({ grievances: [g] })
     const policies = createInMemoryPolicyRepository({
@@ -563,8 +563,10 @@ describe('T11 deduplication, escalation dispatch, recovery, and scheduler overla
       departments: [makeDept()],
     })
     let shouldFail = true
+    let dispatchCalls = 0
     const flakyAdapter: SimulatedDispatchAdapter = {
       async dispatch() {
+        dispatchCalls++
         if (shouldFail) return { status: 'FAILED', reason: 'mock_down' }
         return {
           status: 'COMPLETED',
@@ -588,19 +590,29 @@ describe('T11 deduplication, escalation dispatch, recovery, and scheduler overla
     expect(store.getWorkOrders()).toHaveLength(1)
     expect(store.getWorkOrders()[0]!.status).toBe('FAILED')
     expect(store.getNotifications()).toHaveLength(0)
+    expect(dispatchCalls).toBe(1)
 
     // Deterministic UUID guarantees identical key across retry
     const expectedKey = deterministicUuidFromKey(`escalation:sla:overdue:${g.grievanceId}:${g.dueAt}`)
     expect(store.getWorkOrders()[0]!.idempotencyKey).toBe(expectedKey)
+    const auditCountAfterScan1 = store.getAuditLogs().length
 
+    // Repeat scan keeps the FAILED record immutable without re-dispatching or spamming audit logs
     shouldFail = false
     const scan2 = await sla.scanOnce()
     expect(scan2.createdAlertCount).toBe(0)
     expect(scan2.deduplicatedAlertCount).toBe(1)
+    expect(scan2.escalationFailedCount).toBe(0)
+    expect(scan2.escalationCompletedCount).toBe(0)
+    expect(dispatchCalls).toBe(1)
     expect(store.getWorkOrders()).toHaveLength(1)
-    // Prior FAILED work order status is never overwritten as completed in place without explicit retry order;
-    // audit explicitly records outcome FAILED for honesty.
-    expect(store.getAuditLogs().some(l => l.action === 'sla.escalation.dispatch' && l.outcome === 'FAILED')).toBe(true)
+    expect(store.getWorkOrders()[0]!.status).toBe('FAILED')
+    expect(store.getAuditLogs()).toHaveLength(auditCountAfterScan1)
+    expect(
+      store.getAuditLogs().some(
+        l => l.action === 'sla.escalation.dispatch' && l.outcome === 'FAILED' && l.confidence === null,
+      ),
+    ).toBe(true)
   })
 
   it('prevents overlapping scans both via scheduler in-flight guard and advisory lock', async () => {
